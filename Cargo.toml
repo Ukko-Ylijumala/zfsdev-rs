@@ -11,7 +11,7 @@ keywords = ["zfs", "openzfs", "ioctl", "nvlist", "kstat"]
 publish = false
 edition = "2024"
 # let-chains, slice::as_chunks (1.88), u64::is_multiple_of (1.87)
-rust-version = "1.88"
+rust-version = "1.89"
 # doc/ is vendored OpenZFS reference material under the CDDL (see
 # doc/reference/README.md) — never part of a packaged crate; fuzz/ is its own
 # workspace
@@ -38,6 +38,7 @@ wrapkey = ["dep:pbkdf2", "dep:sha1"]
 all-features = true
 
 [dependencies]
+miniutils = { git = "https://github.com/Ukko-Ylijumala/miniutils-rs", version = "0.3.8", default-features = false, features = ["users"] }
 sha1 = { version = "0.10", optional = true }
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"

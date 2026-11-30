@@ -43,11 +43,12 @@ use super::enums::{Coded, ObjsetType, UserquotaProp, ZfsErrno};
 use super::enums::{PoolInitializeFunc, PoolScanFunc, PoolTrimFunc};
 use super::nvlist::{NvData, NvError, NvList};
 use super::props::VdevProp;
+use miniutils::users::{group_name, user_name};
+#[cfg(feature = "write")]
+use miniutils::users::{group_by_name, user_by_name};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::CStr;
-#[cfg(feature = "write")]
-use std::ffi::CString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -643,79 +644,28 @@ fn device_vtype(path: &str) -> Result<&'static str> {
 }
 
 /*
-The passwd/group lookups use the reentrant `_r` variants: the plain
-getpwnam/getpwuid/getgrnam/getgrgid family returns pointers into per-process
-static storage (POSIX MT-Unsafe), and a threaded caller can run
-`resolve_who` (a delegation target) concurrently with `name_for_id`
-(labelling space-accounting rows). A torn result here could resolve a
-`zfs allow` to the wrong uid. Buffer grown on ERANGE for pathologically
-long entries.
+The passwd/group lookups are miniutils', which use the reentrant `_r`
+variants: the plain getpwnam/getpwuid/getgrnam/getgrgid family returns
+pointers into per-process static storage (POSIX MT-Unsafe), and a threaded
+caller can run `resolve_who` (a delegation target) concurrently with
+`name_for_id` (labelling space-accounting rows). A torn result here could
+resolve a `zfs allow` to the wrong uid.
 */
 
 /// Look up a numeric uid (or gid) in the system database, returning its name;
 /// used to label userused@/groupused@ rows (`resolve_who` goes the other way).
 pub fn name_for_id(id: u64, group: bool) -> Option<String> {
     let id = u32::try_from(id).ok()?;
-    let mut buf = vec![0i8; 4096];
-    loop {
-        let (rc, name_ptr, found) = if group {
-            let mut grp: libc::group = unsafe { std::mem::zeroed() };
-            let mut res: *mut libc::group = std::ptr::null_mut();
-            // SAFETY: all pointers reference live locals/buffer for the call.
-            let rc = unsafe {
-                libc::getgrgid_r(id, &mut grp, buf.as_mut_ptr() as *mut libc::c_char, buf.len(), &mut res)
-            };
-            (rc, grp.gr_name, !res.is_null())
-        } else {
-            let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-            let mut res: *mut libc::passwd = std::ptr::null_mut();
-            // SAFETY: as above.
-            let rc = unsafe {
-                libc::getpwuid_r(id, &mut pwd, buf.as_mut_ptr() as *mut libc::c_char, buf.len(), &mut res)
-            };
-            (rc, pwd.pw_name, !res.is_null())
-        };
-        match rc {
-            0 if found && !name_ptr.is_null() => {
-                // SAFETY: name_ptr points into `buf`, still alive here.
-                return Some(unsafe { CStr::from_ptr(name_ptr) }.to_string_lossy().into_owned());
-            }
-            0 => return None, // no such id
-            libc::ERANGE if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
-            _ => return None,
-        }
-    }
+    if group { group_name(id) } else { user_name(id) }
 }
 
 /// Look up a user (or group) name in the system database, returning its id.
 #[cfg(feature = "write")]
 fn resolve_id(name: &str, group: bool) -> Option<u64> {
-    let cname = CString::new(name).ok()?;
-    let mut buf = vec![0i8; 4096];
-    loop {
-        let (rc, id, found) = if group {
-            let mut grp: libc::group = unsafe { std::mem::zeroed() };
-            let mut res: *mut libc::group = std::ptr::null_mut();
-            // SAFETY: all pointers reference live locals/buffer for the call.
-            let rc = unsafe {
-                libc::getgrnam_r(cname.as_ptr(), &mut grp, buf.as_mut_ptr() as *mut libc::c_char, buf.len(), &mut res)
-            };
-            (rc, grp.gr_gid as u64, !res.is_null())
-        } else {
-            let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-            let mut res: *mut libc::passwd = std::ptr::null_mut();
-            // SAFETY: as above.
-            let rc = unsafe {
-                libc::getpwnam_r(cname.as_ptr(), &mut pwd, buf.as_mut_ptr() as *mut libc::c_char, buf.len(), &mut res)
-            };
-            (rc, pwd.pw_uid as u64, !res.is_null())
-        };
-        match rc {
-            0 if found => return Some(id),
-            0 => return None, // no such name
-            libc::ERANGE if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
-            _ => return None,
-        }
+    if group {
+        group_by_name(name).ok().flatten().map(|g| u64::from(g.gid))
+    } else {
+        user_by_name(name).ok().flatten().map(|u| u64::from(u.uid))
     }
 }
 
