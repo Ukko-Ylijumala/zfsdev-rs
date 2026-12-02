@@ -12,6 +12,7 @@ derivation unlocks an encrypted dataset read straight off disk.
 */
 
 use super::props::KeyFormat;
+use miniutils::hex_digit;
 use pbkdf2::pbkdf2_hmac;
 use sha1::Sha1;
 use thiserror::Error;
@@ -112,15 +113,6 @@ fn key_line(material: &[u8]) -> &[u8] {
     match material.iter().position(|&b| b == b'\n') {
         Some(i) => &material[..i],
         None => material,
-    }
-}
-
-fn hex_digit(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }
 

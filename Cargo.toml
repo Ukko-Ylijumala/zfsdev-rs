@@ -38,7 +38,7 @@ wrapkey = ["dep:pbkdf2", "dep:sha1"]
 all-features = true
 
 [dependencies]
-miniutils = { git = "https://github.com/Ukko-Ylijumala/miniutils-rs", version = "0.3.8", default-features = false, features = ["users"] }
+miniutils = { git = "https://github.com/Ukko-Ylijumala/miniutils-rs", version = "0.3.10", default-features = false, features = ["users"] }
 sha1 = { version = "0.10", optional = true }
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"

@@ -19,6 +19,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use miniutils::procfs::unescape_mount;
+
 /// ZFS_SUPER_MAGIC (zfs.h): the `f_type` `statfs` reports for ZFS.
 const ZFS_SUPER_MAGIC: u64 = 0x2fc12fc1;
 /// The caller's mount table, in its own mount namespace.
@@ -27,8 +29,6 @@ const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
 const ZFS_FSTYPE: &[u8] = b"zfs";
 /// Ends a mount table line's optional fields; the filesystem type follows.
 const OPTIONAL_FIELDS_END: &[u8] = b"-";
-/// A mount table escape: a backslash and three octal digits.
-const ESCAPE_LEN: usize = 4;
 
 /// The ZFS mount a path lives on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,40 +143,14 @@ fn find_mount(mountinfo: &[u8], dev: (u32, u32), path: &Path) -> Option<ZfsMount
         .filter(|(_, mp)| path.starts_with(mp))
         .max_by_key(|(_, mp)| mp.as_os_str().len())?;
     Some(ZfsMount {
-        dataset: String::from_utf8_lossy(&unescape(line.source)).into_owned(),
+        dataset: String::from_utf8_lossy(&unescape_mount(line.source)).into_owned(),
         mount_point,
         root: unescape_path(line.root),
     })
 }
 
 fn unescape_path(field: &[u8]) -> PathBuf {
-    PathBuf::from(OsString::from_vec(unescape(field)))
-}
-
-/// A mount table field with its octal escapes (`\040` for a space, `\134`
-/// for a backslash) undone.
-fn unescape(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let octal = bytes
-            .get(i + 1..i + ESCAPE_LEN)
-            .filter(|d| bytes[i] == b'\\' && d.iter().all(|c| (b'0'..=b'7').contains(c)));
-        let escaped = octal.and_then(|d| {
-            u8::try_from(d.iter().fold(0u16, |v, &c| v * 8 + u16::from(c - b'0'))).ok()
-        });
-        match escaped {
-            Some(b) => {
-                out.push(b);
-                i += ESCAPE_LEN;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    out
+    PathBuf::from(OsString::from_vec(unescape_mount(field)))
 }
 
 /* ================================ tests ================================== */
@@ -219,12 +193,8 @@ mod tests {
 
     #[test]
     fn escapes_and_short_lines() {
-        assert_eq!(unescape(br"a\040b\134c"), b"a b\\c");
-        // not an escape: too short, not octal, or past a byte
-        assert_eq!(unescape(br"x\04"), br"x\04");
-        assert_eq!(unescape(br"\08x"), br"\08x");
-        assert_eq!(unescape(br"\+12"), br"\+12");
-        assert_eq!(unescape(br"\777"), br"\777");
+        // the escapes are undone by miniutils; a path keeps bytes that are not UTF-8
+        assert_eq!(unescape_path(br"/a\040b\134c\377"), PathBuf::from(OsString::from_vec(b"/a b\\c\xff".to_vec())));
         assert!(parse_line(b"1 2 0:1 / /x rw shared:1").is_none());
         assert!(parse_line(b"").is_none());
     }
